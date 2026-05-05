@@ -1,0 +1,97 @@
+version: "3.9"
+
+# ── alpha-pipeline docker-compose ─────────────────────────────────────────────
+#
+# Services
+# --------
+#   pipeline   One-shot ingest → features → backtest for all 10 tickers.
+#              Writes results to the shared `pipeline_data` volume.
+#              Run:  docker-compose run --rm pipeline run-all --start 2020-01-01
+#
+#   dashboard  Streamlit UI on http://localhost:8501.
+#              Reads live from the same DuckDB file.
+#
+#   schedule   Long-running APScheduler daemon (weekday 18:00 UTC refresh).
+#              Uncomment the `schedule` profile below to enable it.
+#
+# Quick start
+# -----------
+#   docker-compose up --build dashboard   # build + launch dashboard
+#   docker-compose run --rm pipeline ingest
+#   docker-compose run --rm pipeline run-all --start 2020-01-01
+# ─────────────────────────────────────────────────────────────────────────────
+
+x-common: &common
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: runtime
+  environment:
+    - PYTHONUNBUFFERED=1
+    - PYTHONDONTWRITEBYTECODE=1
+
+
+services:
+
+  # ── pipeline ─────────────────────────────────────────────────────────────
+  pipeline:
+    <<: *common
+    container_name: alpha-pipeline
+    volumes:
+      - pipeline_data:/app/data        # persistent DuckDB
+      - ./logs:/app/logs               # host-visible log files
+      - ./reports:/app/reports         # host-visible validation reports
+    # Default: run the full pipeline for all 10 tickers (2020 → today).
+    # Override on the CLI:
+    #   docker-compose run --rm pipeline backtest --ticker AAPL --start 2022-01-01
+    command: ["run-all", "--start", "2020-01-01"]
+    profiles:
+      - pipeline
+
+  # ── dashboard ────────────────────────────────────────────────────────────
+  dashboard:
+    <<: *common
+    container_name: alpha-dashboard
+    entrypoint:
+      - streamlit
+      - run
+      - dashboard/app.py
+      - --server.port=8501
+      - --server.address=0.0.0.0
+      - --server.headless=true
+      - --browser.gatherUsageStats=false
+    ports:
+      - "8501:8501"
+    volumes:
+      - pipeline_data:/app/data        # reads the same DuckDB as the pipeline
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+  # ── scheduler (optional) ─────────────────────────────────────────────────
+  schedule:
+    <<: *common
+    container_name: alpha-scheduler
+    volumes:
+      - pipeline_data:/app/data
+      - ./logs:/app/logs
+      - ./reports:/app/reports
+    command: ["schedule", "--run-now"]
+    restart: unless-stopped
+    profiles:
+      - schedule                       # only started with: docker-compose --profile schedule up
+
+
+# ── Volumes ───────────────────────────────────────────────────────────────────
+volumes:
+  pipeline_data:
+    driver: local
+    # To use a host path instead of a named volume, replace with:
+    # driver_opts:
+    #   type: none
+    #   o: bind
+    #   device: ./data

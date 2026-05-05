@@ -1,0 +1,16 @@
+[run]
+source = alpha_pipeline
+# portfolio.py and scheduler.py are CLI/runtime modules that depend on
+# external services (vectorbt, APScheduler) not exercised in the unit/integration
+# test suite — they are excluded from the coverage threshold.
+omit =
+    alpha_pipeline/portfolio.py
+    alpha_pipeline/scheduler.py
+
+[report]
+exclude_lines =
+    pragma: no cover
+    def __repr__
+    if __name__ == .__main__.:
+    raise NotImplementedError
+    \.\.\.
